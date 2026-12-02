@@ -99,7 +99,7 @@ susfs_apply() {
 	if grep -q 'config KSU_SUSFS' "${KERNEL_DIR}/${KSU_DIR:-KernelSU}/kernel/Kconfig" 2>/dev/null; then
 		info "adding SUSFS v2.x compatibility shims for SukiSU-Nova v3"
 		# Macros (guarded so re-runs are safe). Insert before the LAST #endif.
-		if [ -f "$defh" ] && ! grep -q 'define SUSFS_MAGIC' "$defh"; then
+		if [ -f "$defh" ] && ! grep -q 'define CMD_SUSFS_ADD_SUS_PATH_LOOP' "$defh"; then
 			awk '/^#endif/{last=NR} {lines[NR]=$0} END{\
 				for(i=1;i<=NR;i++){\
 					if(i==last){\
@@ -110,14 +110,23 @@ susfs_apply() {
 						print "#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING";\
 						print "#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010";\
 						print "#endif";\
+						print "#ifndef CMD_SUSFS_ADD_SUS_PATH_LOOP";\
+						print "#define CMD_SUSFS_ADD_SUS_PATH_LOOP 0x55553";\
+						print "#endif";\
+						print "#ifndef CMD_SUSFS_SET_SUS_PATH_UID_FILTER";\
+						print "#define CMD_SUSFS_SET_SUS_PATH_UID_FILTER 0x55554";\
+						print "#endif";\
+						print "#ifndef CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS";\
+						print "#define CMD_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS 0x55561";\
+						print "#endif";\
 						print "";\
 					}\
 					print lines[i]\
 				}\
 			}' "$defh" > "${defh}.tmp" && mv "${defh}.tmp" "$defh"
 		fi
-		# No-op stubs for the unguarded v2.x status/sdcard functions.
-		if [ -f "$hdr" ] && ! grep -q 'susfs_start_sdcard_monitor_fn' "$hdr"; then
+		# No-op stubs for the unguarded v2.x status/sdcard/path functions.
+		if [ -f "$hdr" ] && ! grep -q 'susfs_add_sus_path_loop' "$hdr"; then
 			awk '/^#endif/{last=NR} {lines[NR]=$0} END{\
 				for(i=1;i<=NR;i++){\
 					if(i==last){\
@@ -127,6 +136,13 @@ susfs_apply() {
 						print "static inline void susfs_show_variant(void __user *arg) {}";\
 						print "static inline void susfs_show_version(void __user *arg) {}";\
 						print "static inline void susfs_start_sdcard_monitor_fn(void) {}";\
+						print "static inline void susfs_add_sus_path_loop(void __user **arg) {}";\
+						print "static inline void susfs_set_sus_path_uid_filter(void __user **arg) {}";\
+						print "static inline void susfs_set_hide_sus_mnts_for_non_su_procs(void __user **arg) {}";\
+						print "/* v1.5.5 names this susfs_set_log(bool) */";\
+						print "#ifndef susfs_enable_log";\
+						print "#define susfs_enable_log(arg) susfs_set_log(true)";\
+						print "#endif";\
 						print "";\
 					}\
 					print lines[i]\
