@@ -85,6 +85,57 @@ susfs_apply() {
        This usually means SUSFS_BRANCH does not match your kernel. Detected
        kernel ${kver}, used branch '${branch}'."
 
+	# 2b. Compatibility shims for SukiSU-Nova v3 (builtin-new) + SUSFS v1.5.5.
+	# Nova v3's KSU side references a few v2.x symbols with no #ifdef guard:
+	#   - SUSFS_MAGIC and CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING (macros)
+	#   - a handful of susfs_* "status/sdcard" functions that v1.5.5 does not
+	#     implement. The v2.x-only switch cases that call them are gated by
+	#     Kconfig options which susfs_defconfig() now disables, so only the
+	#     unconditional ones need stubs. These stubs are no-ops: they only
+	#     affect AVC-log spoofing / status display / sdcard id faking, never
+	#     root or the core SUSFS path/mount/kstat hiding.
+	local defh="${KERNEL_DIR}/include/linux/susfs_def.h"
+	local hdr="${KERNEL_DIR}/include/linux/susfs.h"
+	if grep -q 'config KSU_SUSFS' "${KERNEL_DIR}/${KSU_DIR:-KernelSU}/kernel/Kconfig" 2>/dev/null; then
+		info "adding SUSFS v2.x compatibility shims for SukiSU-Nova v3"
+		# Macros (guarded so re-runs are safe). Insert before the LAST #endif.
+		if [ -f "$defh" ] && ! grep -q 'define SUSFS_MAGIC' "$defh"; then
+			awk '/^#endif/{last=NR} {lines[NR]=$0} END{\
+				for(i=1;i<=NR;i++){\
+					if(i==last){\
+						print "/* --- SukiSU-Nova v3 compat: v2.x macros absent in v1.5.5 --- */";\
+						print "#ifndef SUSFS_MAGIC";\
+						print "#define SUSFS_MAGIC 0xFAFAFAFA";\
+						print "#endif";\
+						print "#ifndef CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING";\
+						print "#define CMD_SUSFS_ENABLE_AVC_LOG_SPOOFING 0x60010";\
+						print "#endif";\
+						print "";\
+					}\
+					print lines[i]\
+				}\
+			}' "$defh" > "${defh}.tmp" && mv "${defh}.tmp" "$defh"
+		fi
+		# No-op stubs for the unguarded v2.x status/sdcard functions.
+		if [ -f "$hdr" ] && ! grep -q 'susfs_start_sdcard_monitor_fn' "$hdr"; then
+			awk '/^#endif/{last=NR} {lines[NR]=$0} END{\
+				for(i=1;i<=NR;i++){\
+					if(i==last){\
+						print "/* --- SukiSU-Nova v3 compat: no-op v2.x funcs absent in v1.5.5 --- */";\
+						print "static inline void susfs_set_avc_log_spoofing(void __user *arg) {}";\
+						print "static inline void susfs_get_enabled_features(void __user *arg) {}";\
+						print "static inline void susfs_show_variant(void __user *arg) {}";\
+						print "static inline void susfs_show_version(void __user *arg) {}";\
+						print "static inline void susfs_start_sdcard_monitor_fn(void) {}";\
+						print "";\
+					}\
+					print lines[i]\
+				}\
+			}' "$hdr" > "${hdr}.tmp" && mv "${hdr}.tmp" "$hdr"
+		fi
+		ok "SUSFS v2.x compatibility shims added"
+	fi
+
 	# 3. Patch the KernelSU side -- but only when the variant does not already
 	#    ship SUSFS support. SukiSU-Ultra's 'builtin' branch, for instance,
 	#    declares CONFIG_KSU_SUSFS itself; applying the patch on top conflicts.
@@ -166,6 +217,13 @@ susfs_defconfig() {
 			# manager; overlayfs hiding conflicts with magic mount. Both are
 			# off in the reference builds.
 			KSU_SUSFS_SUS_SU | KSU_SUSFS_SUS_OVERLAYFS)
+				kconf_disable "$defconfig" "CONFIG_${s}" ;;
+			# SukiSU-Nova v3 declares these v2.x options, but the kernel-side
+			# SUSFS we can use on 4.14 non-GKI is v1.5.5, which has no matching
+			# symbols/functions. Keep them off so the guarded switch cases are
+			# compiled out and we don't reference undefined v2.x symbols.
+			KSU_SUSFS_SUS_MAP | KSU_SUSFS_PRIORITY_UID_FILTER | \
+			KSU_SUSFS_ENABLE_AVC_LOG_SPOOFING | KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS)
 				kconf_disable "$defconfig" "CONFIG_${s}" ;;
 			*)
 				kconf_enable "$defconfig" "CONFIG_${s}"; enabled=$((enabled + 1)) ;;
