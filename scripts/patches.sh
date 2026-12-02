@@ -223,6 +223,36 @@ PY
 		warn "OP7_R19: sucompat.c will use the non-SUSFS branch (TAMPER backend active)"
 	fi
 
+	# OP7_R20: preinit.c must follow the SAME branch choice. Its non-SUSFS
+	# branch is the only place that defines ksu_preinit_execve(), which
+	# sucompat.c calls once it takes the non-SUSFS path. Round 19 linked with
+	# exactly one undefined symbol: `ld.lld: error: undefined symbol:
+	# ksu_preinit_execve` (referenced from hook_aarch64_execve/execveat).
+	# The SUSFS branch instead exposes ksu_setup_preinit_file() /
+	# ksu_preinit_handle_post_execveat() for fs/exec.c inline hooks, which this
+	# 4.14 tree does not have -- so switching is both necessary and safe.
+	local preinit_c="${ksu_r19}/kernel/preinit/preinit.c"
+	if [ -f "$preinit_c" ] && ! grep -q 'OP7_R20_PREINIT' "$preinit_c"; then
+		python3 - "$preinit_c" <<'PY'
+import sys, re
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8", errors="surrogateescape") as f:
+    s = f.read()
+s = re.sub(r"\bCONFIG_KSU_SUSFS\b", "KSU_PREINIT_SUSFS_MODE", s)
+header = (
+    "/* OP7_R20_PREINIT: match sucompat.c when TAMPER is active, so that\n"
+    " * ksu_preinit_execve() is defined (fixes the round-19 link failure). */\n"
+    "#if defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)\n"
+    "#define KSU_PREINIT_SUSFS_MODE 1\n"
+    "#endif\n"
+)
+with open(p, "w", encoding="utf-8", errors="surrogateescape") as f:
+    f.write(header + s)
+print("OP7_R20: preinit.c switched to KSU_PREINIT_SUSFS_MODE")
+PY
+		warn "OP7_R20: preinit.c switched to the non-SUSFS branch (ksu_preinit_execve defined)"
+	fi
+
 	# 3. Patch the KernelSU side -- but only when the variant does not already
 	#    ship SUSFS support. SukiSU-Ultra's 'builtin' branch, for instance,
 	#    declares CONFIG_KSU_SUSFS itself; applying the patch on top conflicts.
