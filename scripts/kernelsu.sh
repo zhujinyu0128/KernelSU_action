@@ -115,6 +115,17 @@ ksu_install() {
 		warn "Pin KSU_REF (e.g. a tag) if you need reproducible builds."
 	fi
 
+	# Redirect SukiSU-Ultra's private mirror (git.zako.shirkneko.top) to the
+	# public GitHub repo. The mirror carries a version whose supercall.c
+	# unconditionally references GKI-only SUSFS symbols (CMD_SUSFS_ADD_SUS_MAP,
+	# SUSFS_MAGIC, ...) that do not exist in susfs4ksu's non-GKI v1.5.5 headers,
+	# breaking 4.14 builds. The public builtin branch has 4.14 compat fixes and
+	# no such references.
+	if [ "$variant" = "sukisu-ultra" ]; then
+		git config --global url."https://github.com/SukiSU-Ultra/SukiSU-Ultra".insteadOf "https://git.zako.shirkneko.top:20004/shirkneko/SukiSU"
+		info "redirected SukiSU mirror -> GitHub official repo"
+	fi
+
 	# Run the variant's own installer.
 	local setup_url="https://raw.githubusercontent.com/${repo#https://github.com/}/${setup_ref}/kernel/setup.sh"
 	info "running ${setup_url}"
