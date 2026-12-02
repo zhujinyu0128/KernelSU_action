@@ -132,6 +132,27 @@ build_kernel() {
 	fi
 
 	cd "$KERNEL_DIR"
+
+	# --- OnePlus 7 Pro / 4.14 non-GKI compatibility fixes --------------------
+	# SukiSU-Nova v3's kernel_includes.h includes <linux/static_call.h>
+	# unconditionally (a 5.9+ header) but uses no static_call API at all.
+	# Provide an empty shim so the 4.14 tree compiles.
+	if [ ! -f "${KERNEL_DIR}/include/linux/static_call.h" ]; then
+		printf '#ifndef __LINUX_STATIC_CALL_H\n#define __LINUX_STATIC_CALL_H\n#endif\n' \
+			> "${KERNEL_DIR}/include/linux/static_call.h"
+		warn "added empty static_call.h shim for 4.14"
+	fi
+
+	# The fuzz-applied susfs4ksu v1.5.5 patch injects an inotify_mark_user_mask()
+	# call into fs/notify/fdinfo.c, but that helper only exists in 5.x kernels
+	# and is not defined in this 4.14 tree. Restore the pristine file; the
+	# dropped block is only the SUS_MOUNT fdinfo display tweak, not root.
+	if git -C "$KERNEL_DIR" ls-files --error-unmatch fs/notify/fdinfo.c >/dev/null 2>&1; then
+		git -C "$KERNEL_DIR" checkout -- fs/notify/fdinfo.c 2>/dev/null \
+			|| warn "could not restore fs/notify/fdinfo.c via git"
+		warn "restored fs/notify/fdinfo.c to pristine (dropped incompatible SUSFS SUS_MOUNT block)"
+	fi
+
 	info "make ${args} ${KERNEL_CONFIG}"
 	# shellcheck disable=SC2086
 	make -j"$(nproc --all)" CC=clang $args "${KERNEL_CONFIG}" \
