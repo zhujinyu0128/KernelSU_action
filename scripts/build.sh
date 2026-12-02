@@ -153,6 +153,55 @@ build_kernel() {
 		warn "restored fs/notify/fdinfo.c to pristine (dropped incompatible SUSFS SUS_MOUNT block)"
 	fi
 
+	# --- SukiSU-Nova v3 x SUSFS v1.5.5 link-time compat ----------------------
+	# v3's KSU side calls six SUSFS v2.x helpers that susfs4ksu's 4.14 branch
+	# (v1.5.5) never implemented.  Compilation succeeds because the calls are
+	# either declared extern or only warn, but the final vmlinux link fails.
+	# Append real global definitions to ksu.c (always built into ksu.o) instead
+	# of putting static inlines in a header, which would collide with the
+	# `extern int ...` declarations in selinux/sepolicy.c.
+	local ksuc="${KERNEL_DIR}/drivers/kernelsu/ksu.c"
+	if [ -f "$ksuc" ] && ! grep -q 'OP7_SUSFS_V2_COMPAT' "$ksuc"; then
+		cat >> "$ksuc" <<'COMPAT_EOF'
+
+/* OP7_SUSFS_V2_COMPAT: symbols expected by SukiSU-Nova v3 but absent from
+ * susfs4ksu v1.5.5 (kernel-4.14).  starts_with/ends_with are real string
+ * helpers used by adb_root to recognise the adbd path; the rest are v2.x
+ * SELinux / sus-path extensions that v1.5.5 has no equivalent for, so they
+ * are safe no-ops.  None of these gate the root supercall path. */
+#include <linux/string.h>
+
+bool susfs_starts_with(const char *str, const char *prefix)
+{
+	while (*prefix) {
+		if (*str++ != *prefix++)
+			return false;
+	}
+	return true;
+}
+
+bool susfs_ends_with(const char *str, const char *suffix)
+{
+	size_t str_len, suffix_len;
+
+	if (!str || !suffix)
+		return false;
+	str_len = strlen(str);
+	suffix_len = strlen(suffix);
+	if (suffix_len > str_len)
+		return false;
+	return !strcmp(str + str_len - suffix_len, suffix);
+}
+
+void susfs_set_current_proc_no_su(void) {}
+void susfs_parse_sus_path_app_strings(void) {}
+int susfs_add_sus_type(const char *secctx, u32 type_value) { return 0; }
+int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type,
+				      u32 orig_avd_allowed) { return 0; }
+COMPAT_EOF
+		warn "appended SUSFS v2.x link-time compat symbols to ksu.c"
+	fi
+
 	info "make ${args} ${KERNEL_CONFIG}"
 	# shellcheck disable=SC2086
 	make -j"$(nproc --all)" CC=clang $args "${KERNEL_CONFIG}" \
