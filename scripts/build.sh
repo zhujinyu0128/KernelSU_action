@@ -143,8 +143,17 @@ build_kernel() {
 	# (the supercall never reached the driver).  Port the hunk from
 	# susfs4ksu's GKI (shiba) patch.  Guarded by CONFIG_KSU_SUSFS and
 	# idempotent, so re-runs on the same tree are harmless.
+	#
+	# OP7_R19: SKIP this injection. Round 19 enables KSU's own
+	# CONFIG_KSU_TAMPER_SYSCALL_TABLE backend (see scripts/patches.sh 2c),
+	# whose hook_aarch64_reboot() already calls ksu_handle_sys_reboot() and
+	# then falls through to the real sys_reboot(). Keeping the inline hook
+	# would make every supercall be processed TWICE. The marker written by
+	# the round-19 sucompat.c patch is used as the switch.
 	local reboot_c="${KERNEL_DIR}/kernel/reboot.c"
-	if [ -f "$reboot_c" ] && ! grep -q 'OP7_R18_REBOOT_SUPERCALL' "$reboot_c"; then
+	local r19_marker="${KERNEL_DIR}/${KSU_DIR:-KernelSU}/kernel/feature/sucompat.c"
+	if [ -f "$reboot_c" ] && ! grep -q 'OP7_R18_REBOOT_SUPERCALL' "$reboot_c" \
+		&& ! { [ -f "$r19_marker" ] && grep -q 'OP7_R19_SUCOMPAT' "$r19_marker"; }; then
 		python3 - "$reboot_c" <<'PY'
 import sys
 
