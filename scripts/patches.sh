@@ -152,6 +152,77 @@ susfs_apply() {
 		ok "SUSFS v2.x compatibility shims added"
 	fi
 
+	# 2c. OP7_R19: keep SUSFS hiding AND restore su / sucompat.
+	#
+	# SukiSU-Nova v3's feature/sucompat.c says it plainly at the top:
+	#   "CONFIG_KSU_SUSFS means the susfs4ksu kernel patch is in the tree and
+	#    its inline hooks call us directly (fs/exec.c, fs/namei.c, fs/stat.c)"
+	# On this 4.14 tree the only SUSFS patch available is v1.5.5, which patches
+	# fs/* and kernel/sys.c for its OWN hiding only and contains NO KSU inline
+	# hook call sites. With CONFIG_KSU_SUSFS=y the SUSFS branch of sucompat.c
+	# therefore has no callers at all: the compiler strips it, and the round-18
+	# kernel has zero occurrences of /data/adb/ksud, "su->ksud" or "su->sh!".
+	# Result: manager works (supercall via sys_reboot) but `su` is dead.
+	#
+	# Rather than porting 7 GKI-era hook sites onto 4.14 (vfs_statx /
+	# do_faccessat signatures differ a lot -> high panic risk), reuse the
+	# backend already proven on this exact device in round 17: KSU's own
+	# syscall table hook. Two changes are needed:
+	#   (a) Kconfig forbids TAMPER when SUSFS is on -> drop that one depends.
+	#   (b) sucompat.c must take its NON-SUSFS branch so it defines the legacy
+	#       ksu_handle_sys_execve/ksu_handle_faccessat/ksu_handle_stat symbols
+	#       that hook/syscall_table_hook_arm64.c calls. We do that with a local
+	#       macro instead of #undef'ing CONFIG_KSU_SUSFS: ksu.c is a unity build,
+	#       so a global #undef would break susfs_init() and the SUSFS extension.
+	# Both edits are idempotent and print a marker we can grep in the CI log.
+	local ksu_r19="${KERNEL_DIR}/${KSU_DIR:-KernelSU}"
+	local kcfg_r19="${ksu_r19}/kernel/Kconfig"
+	local suc_r19="${ksu_r19}/kernel/feature/sucompat.c"
+
+	if [ -f "$kcfg_r19" ]; then
+		python3 - "$kcfg_r19" <<'PY'
+import sys
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8", errors="surrogateescape") as f:
+    lines = f.readlines()
+out, in_block, removed = [], False, 0
+for line in lines:
+    if line.startswith("config KSU_TAMPER_SYSCALL_TABLE"):
+        in_block = True
+    elif in_block and line.startswith("config "):
+        in_block = False
+    if in_block and line.strip() == "depends on !KSU_SUSFS":
+        removed += 1
+        continue
+    out.append(line)
+with open(p, "w", encoding="utf-8", errors="surrogateescape") as f:
+    f.writelines(out)
+print("OP7_R19: removed %d SUSFS/TAMPER mutual-exclusion depends" % removed)
+PY
+	fi
+
+	if [ -f "$suc_r19" ] && ! grep -q 'OP7_R19_SUCOMPAT' "$suc_r19"; then
+		python3 - "$suc_r19" <<'PY'
+import sys, re
+p = sys.argv[1]
+with open(p, "r", encoding="utf-8", errors="surrogateescape") as f:
+    s = f.read()
+s = re.sub(r"\bCONFIG_KSU_SUSFS\b", "KSU_SUCOMPAT_SUSFS_MODE", s)
+header = (
+    "/* OP7_R19_SUCOMPAT: when TAMPER_SYSCALL_TABLE supplies the hooks, take\n"
+    " * the non-SUSFS sucompat branch so the legacy hook symbols exist.\n"
+    " * SUSFS itself stays enabled everywhere else in the unity build. */\n"
+    "#if defined(CONFIG_KSU_SUSFS) && !defined(CONFIG_KSU_TAMPER_SYSCALL_TABLE)\n"
+    "#define KSU_SUCOMPAT_SUSFS_MODE 1\n"
+    "#endif\n"
+)
+with open(p, "w", encoding="utf-8", errors="surrogateescape") as f:
+    f.write(header + s)
+print("OP7_R19: sucompat.c switched to KSU_SUCOMPAT_SUSFS_MODE")
+PY
+		warn "OP7_R19: sucompat.c will use the non-SUSFS branch (TAMPER backend active)"
+	fi
+
 	# 3. Patch the KernelSU side -- but only when the variant does not already
 	#    ship SUSFS support. SukiSU-Ultra's 'builtin' branch, for instance,
 	#    declares CONFIG_KSU_SUSFS itself; applying the patch on top conflicts.
