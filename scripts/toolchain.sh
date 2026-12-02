@@ -85,8 +85,18 @@ setup_clang() {
 			warn "master-kernel-build-2022/r450784e"
 		fi
 
-		fetch "${AOSP_CLANG_BASE}/+archive/refs/heads/${branch}/clang-${version}.tar.gz" \
-			"${WORKSPACE}/clang.tar.gz"
+		# googlesource's +archive endpoint occasionally returns HTTP 200 with a
+		# TRUNCATED tarball. curl's --retry cannot detect that (it thinks the
+		# transfer succeeded), so the tar step dies with "unexpected EOF".
+		# Verify gzip integrity and redownload on corruption.
+		download_clang_archive() {
+			curl -fsSL --connect-timeout 30 --retry 3 --retry-delay 3 \
+				-o "${WORKSPACE}/clang.tar.gz" \
+				"${AOSP_CLANG_BASE}/+archive/refs/heads/${branch}/clang-${version}.tar.gz" \
+				&& gzip -t "${WORKSPACE}/clang.tar.gz" 2>/dev/null
+		}
+		retry 5 download_clang_archive \
+			|| die "failed to download a complete clang ${version} archive"
 		extract_archive "${WORKSPACE}/clang.tar.gz" "$CLANG_DIR"
 	fi
 
