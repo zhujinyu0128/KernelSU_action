@@ -133,6 +133,52 @@ build_kernel() {
 
 	cd "$KERNEL_DIR"
 
+	# --- OP7 round 18: SUSFS supercall inline hook in kernel/reboot.c ------
+	# Nova v3 dispatches ALL supercalls through ksu_handle_sys_reboot().  With
+	# SUSFS enabled, Kconfig forbids the KSU syscall-table backend, so the
+	# susfs4ksu patch is expected to place an inline hook inside
+	# SYSCALL_DEFINE4(reboot, ...).  The kernel-4.14 / v1.5.5 patch only
+	# touches kernel/sys.c (uname spoofing) and has NO reboot.c hunk, which
+	# is why round 16 booted fine but the manager stayed "not installed"
+	# (the supercall never reached the driver).  Port the hunk from
+	# susfs4ksu's GKI (shiba) patch.  Guarded by CONFIG_KSU_SUSFS and
+	# idempotent, so re-runs on the same tree are harmless.
+	local reboot_c="${KERNEL_DIR}/kernel/reboot.c"
+	if [ -f "$reboot_c" ] && ! grep -q 'OP7_R18_REBOOT_SUPERCALL' "$reboot_c"; then
+		python3 - "$reboot_c" <<'PY'
+import sys
+
+path = sys.argv[1]
+with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
+    s = f.read()
+
+marker = "SYSCALL_DEFINE4(reboot,"
+i = s.find(marker)
+if i < 0:
+    sys.exit("OP7_R18: cannot find SYSCALL_DEFINE4(reboot, ...)")
+j = s.find("{", i)
+if j < 0:
+    sys.exit("OP7_R18: cannot find reboot syscall body")
+
+block = (
+    "\n\t/* OP7_R18_REBOOT_SUPERCALL: forward KernelSU/SUSFS supercalls. */\n"
+    "#ifdef CONFIG_KSU_SUSFS\n"
+    "\t{\n"
+    "\t\textern int ksu_handle_sys_reboot(int, int, unsigned int,\n"
+    "\t\t\t\t\t       void __user **);\n"
+    "\t\tif (!ksu_handle_sys_reboot(magic1, magic2, cmd, &arg))\n"
+    "\t\t\treturn 0;\n"
+    "\t}\n"
+    "#endif\n"
+)
+s = s[:j + 1] + block + s[j + 1:]
+with open(path, "w", encoding="utf-8", errors="surrogateescape") as f:
+    f.write(s)
+print("OP7_R18: injected reboot.c supercall hook")
+PY
+		warn "injected SUSFS kernel/reboot.c supercall hook (round 18)"
+	fi
+
 	# --- OnePlus 7 Pro / 4.14 non-GKI compatibility fixes --------------------
 	# SukiSU-Nova v3's kernel_includes.h includes <linux/static_call.h>
 	# unconditionally (a 5.9+ header) but uses no static_call API at all.
