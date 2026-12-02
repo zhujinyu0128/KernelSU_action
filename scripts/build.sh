@@ -168,33 +168,38 @@ build_kernel() {
  * susfs4ksu v1.5.5 (kernel-4.14).  starts_with/ends_with are real string
  * helpers used by adb_root to recognise the adbd path; the rest are v2.x
  * SELinux / sus-path extensions that v1.5.5 has no equivalent for, so they
- * are safe no-ops.  None of these gate the root supercall path. */
+ * are safe no-ops.  None of these gate the root supercall path.
+ *
+ * IMPORTANT: all of these must return int.  The call sites live in .c files
+ * that ksu.c #includes (adb_root.c, sucompat.c, pkg_observer.c) and they have
+ * NO prototypes, so clang emits an implicit `int f()` declaration.  Defining
+ * them as bool/void here gives "conflicting types" (round 15 failure). */
 #include <linux/string.h>
 
-bool susfs_starts_with(const char *str, const char *prefix)
+int susfs_starts_with(const char *str, const char *prefix)
 {
 	while (*prefix) {
 		if (*str++ != *prefix++)
-			return false;
+			return 0;
 	}
-	return true;
+	return 1;
 }
 
-bool susfs_ends_with(const char *str, const char *suffix)
+int susfs_ends_with(const char *str, const char *suffix)
 {
 	size_t str_len, suffix_len;
 
 	if (!str || !suffix)
-		return false;
+		return 0;
 	str_len = strlen(str);
 	suffix_len = strlen(suffix);
 	if (suffix_len > str_len)
-		return false;
+		return 0;
 	return !strcmp(str + str_len - suffix_len, suffix);
 }
 
-void susfs_set_current_proc_no_su(void) {}
-void susfs_parse_sus_path_app_strings(void) {}
+int susfs_set_current_proc_no_su(void) { return 0; }
+int susfs_parse_sus_path_app_strings(void) { return 0; }
 int susfs_add_sus_type(const char *secctx, u32 type_value) { return 0; }
 int susfs_add_sus_avd_allowed_by_type(u32 s_type, u32 t_type, u32 c_type,
 				      u32 orig_avd_allowed) { return 0; }
