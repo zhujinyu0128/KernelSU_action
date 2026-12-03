@@ -106,8 +106,10 @@ make_args() {
 build_kernel() {
 	group "Building kernel"
 	export PATH="${CLANG_PATH:-}:${PATH}"
-	export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-Github-Action}
-	export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-kernelsu-action}
+	# 第21轮: 默认值 Github-Action / kernelsu-action 会出现在 /proc/version,
+	# 是本地检测第二扎眼的暴露点。改成中性值; 原厂风格 host 保持低调。
+	export KBUILD_BUILD_HOST=${KBUILD_BUILD_HOST:-localhost}
+	export KBUILD_BUILD_USER=${KBUILD_BUILD_USER:-builder}
 
 	# DISABLE_LTO is this action's boolean configuration switch, but several
 	# Android kernel trees use the same Make variable for compiler flags (for
